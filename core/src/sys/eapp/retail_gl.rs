@@ -57,7 +57,7 @@ struct Texture {
 /// `FLIWHEEL_RETAIL_GL_DUMP=DIR`: write each uploaded texture to
 /// `DIR/tex<name>_<w>x<h>.rgba` (raw RGBA) for inspection.
 fn dump_texture(name: u32, w: usize, h: usize, rgba: &[u8]) {
-    if let Some(dir) = std::env::var_os("FLIWHEEL_RETAIL_GL_DUMP") {
+    if let Some(dir) = std::env::var_os("LITEWHEEL_RETAIL_GL_DUMP").or_else(|| std::env::var_os("FLIWHEEL_RETAIL_GL_DUMP")) {
         let path = std::path::Path::new(&dir).join(format!("tex{}_{}x{}.rgba", name, w, h));
         let _ = std::fs::write(path, rgba);
     }
@@ -154,7 +154,8 @@ impl RetailGl {
             paletted_indices: HashMap::new(),
             draws_this_frame: 0,
             frames_presented: 0,
-            trace: std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE").is_some(),
+            trace: std::env::var_os("LITEWHEEL_RETAIL_GL_TRACE").is_some()
+                || std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE").is_some(),
         }
     }
 
@@ -620,7 +621,7 @@ impl RetailGl {
         // byte, the first texel in the high nibble (OES_compressed_paletted_texture).
         let four_bit = (0x8b90..=0x8b94).contains(&ifmt);
         let entries = if four_bit { 16 } else { 256 };
-        if super::env_os("FLIWHEEL_RETAIL_GL_TRACE").is_some() {
+        if super::fliwheel_var_os("RETAIL_GL_TRACE").is_some() {
             eprintln!("GLTRACE paletted tex={} {}x{} ifmt={:#06x}", self.bound_texture, w, h, ifmt);
         }
         let palette: Vec<[u8; 4]> = (0..entries)
@@ -1215,7 +1216,10 @@ impl RetailGl {
                 }
             );
         }
-        if self.trace && std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE_VERTS").is_some() {
+        if self.trace
+            && (std::env::var_os("LITEWHEEL_RETAIL_GL_TRACE_VERTS").is_some()
+                || std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE_VERTS").is_some())
+        {
             for p in &v {
                 eprintln!("  v x={:.3} y={:.3} u={:.3} v={:.3}", p.x, p.y, p.u, p.w);
             }

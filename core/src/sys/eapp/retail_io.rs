@@ -777,7 +777,7 @@ impl Eapp {
             16 => self.retail_store_write(args[0], args[1], args[2]),
             _ => return None,
         };
-        if super::env_os("FLIWHEEL_IO_TRACE").is_some() {
+        if super::fliwheel_var_os("IO_TRACE").is_some() {
             let lr = self.cpu.reg_get(self.cpu.mode(), 14);
             let mut path = self.try_read_c_string(args[1], 128).unwrap_or_default();
             let req = match ordinal {

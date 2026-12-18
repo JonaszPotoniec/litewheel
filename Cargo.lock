@@ -238,40 +238,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "fliwheel-android"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "fliwheel-core",
- "jni",
- "log",
-]
-
-[[package]]
-name = "fliwheel-core"
-version = "0.1.0"
-dependencies = [
- "aes",
- "armv4t_emu",
- "byteorder",
- "chrono",
- "log",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "fliwheel-desktop"
-version = "0.1.0"
-dependencies = [
- "fliwheel-core",
- "log",
- "pretty_env_logger",
- "structopt",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -411,6 +377,40 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "litewheel-android"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "jni",
+ "litewheel-core",
+ "log",
+]
+
+[[package]]
+name = "litewheel-core"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "armv4t_emu",
+ "byteorder",
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "litewheel-desktop"
+version = "0.1.0"
+dependencies = [
+ "litewheel-core",
+ "log",
+ "pretty_env_logger",
+ "structopt",
+]
 
 [[package]]
 name = "log"

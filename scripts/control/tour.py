@@ -16,8 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EAPP = os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', 'eapp.exe'))
-CTL = os.environ.get('FLIWHEEL_CTL', os.path.join(ROOT, 'target', 'release', 'fliwheel-ctl.exe'))
+EAPP = os.environ.get('LITEWHEEL_EAPP') or os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', 'eapp.exe' if os.name == 'nt' else 'eapp'))
+CTL = os.environ.get('LITEWHEEL_CTL') or os.environ.get('FLIWHEEL_CTL', os.path.join(ROOT, 'target', 'release', 'litewheel-ctl.exe' if os.name == 'nt' else 'litewheel-ctl'))
 
 MODE = os.environ.get('TOUR_MODE', 'tour')
 BOOT_FRAMES = 450

@@ -1,4 +1,4 @@
-use fliwheel_core::sys::eapp::{
+use litewheel_core::sys::eapp::{
     blend_src_over, decode_fixed_16_16, first_frame, framebuffer_hash, framebuffer_to_ppm,
     rasterize_quad, register, sample_nearest, stack_word, texture_upload_candidates,
     words_from_snapshot, GlImportRecord, GlTraceFixture, Rgba8, Texture, TextureFormat,
@@ -11,7 +11,7 @@ fn load_fixture() -> GlTraceFixture {
 }
 
 fn seq_record<'a>(
-    frame: &'a fliwheel_core::sys::eapp::GlFrameRecord,
+    frame: &'a litewheel_core::sys::eapp::GlFrameRecord,
     seq: u64,
 ) -> &'a GlImportRecord {
     frame
@@ -221,7 +221,7 @@ struct DrawReplay {
 }
 
 impl DrawReplay {
-    fn from_frame(frame: &fliwheel_core::sys::eapp::GlFrameRecord, plan: DrawPlan) -> Self {
+    fn from_frame(frame: &litewheel_core::sys::eapp::GlFrameRecord, plan: DrawPlan) -> Self {
         let mut tx = 0.0f32;
         let mut ty = 0.0f32;
         for seq in plan.seqs_169 {

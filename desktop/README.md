@@ -1,58 +1,25 @@
-# fliwheel desktop runner
+# litewheel headless runner
 
-The desktop crate provides the native `fliwheel-eapp` runner for decrypted
-iPod clickwheel game bundles. It supports the minifb display/input frontend,
-headless regression runs, startup PPM capture, and optional desktop audio.
+The `litewheel-desktop` crate provides pure headless CLI tools for automated testing, capture, and agentic control:
+
+- `eapp` — headless EAPP runner (`--cycles`, `--control`, startup PPM capture, `EAPP_GL_CAPTURE_*` trace fixtures)
+- `litewheel-ctl` — TCP client for driving a running `eapp --control 127.0.0.1:PORT` session
 
 ## Build
 
 ```sh
-cargo build --release -p fliwheel-desktop --bin eapp
+cargo build --release -p litewheel-desktop --bin eapp --bin litewheel-ctl
 ```
 
-The binary is written to `target/release/eapp` for compatibility with the
-repository scripts.
-
-## Open the library
-
-Run the binary without a bundle argument to open the native library launcher:
-
-```bash
-target/debug/eapp
-```
-
-It discovers `Games_RO` beside the checkout, the usual Downloads location, and
-the preserved external corpus when present. Use `--library /path/to/Games_RO`
-to add a source explicitly. In the library window, use Up/Down to select,
-Enter or Space to play, A to choose a folder, R to rescan, Delete to forget a
-source without deleting its files, and Escape to quit. Added sources are kept
-in the platform application-support directory; `FLIWHEEL_CONFIG_DIR` can point
-tests or portable setups at another configuration directory.
-
-## Run a game
-
-Pass a `Games_RO/<bundle-id>` directory, not the executable inside it, when a
-direct launch is preferred:
+## Run headless
 
 ```sh
-FLIWHEEL_EXPERIMENTAL_GL_HLE=1 \
-FLIWHEEL_GL_LIVE_CONTINUOUS=1 \
-FLIWHEEL_GL_PRESENT_VFLIP=1 \
-target/release/eapp /path/to/Games_RO/66666
+target/release/eapp /path/to/Games_RO/66666 --cycles 30000000
 ```
 
-For reproducible headless checks:
+Drive interactively over TCP:
 
 ```sh
-target/release/eapp /path/to/Games_RO/66666 --headless --cycles 30000000
+target/release/eapp /path/to/Games_RO/66666 --control 127.0.0.1:7777
+target/release/litewheel-ctl press action 3 \; wait 30 \; shot out.png
 ```
-
-The `scripts/` directory contains per-title launchers and the decrypted-game
-matrix harness. Runtime capture and trace options are documented in the
-current reports under `docs/game_tests/`.
-
-The game window maps arrow keys to the shared clickwheel side-button inputs,
-Enter to Select, and M to Menu. For Bejeweled they also model the four
-clickwheel touch quadrants used to swap the selected gem; scroll-wheel input
-moves the selection. Escape closes the game window and returns to the library
-when launched from there.

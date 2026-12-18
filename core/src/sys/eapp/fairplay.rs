@@ -117,14 +117,22 @@ fn parse_key(s: &str) -> Option<[u8; 16]> {
 
 impl KeyStore {
     pub fn default_path() -> Option<PathBuf> {
-        if let Some(p) = std::env::var_os("FLIWHEEL_KEYS") {
+        if let Some(p) = std::env::var_os("LITEWHEEL_KEYS").or_else(|| std::env::var_os("FLIWHEEL_KEYS")) {
             return Some(PathBuf::from(p));
         }
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-        Some(base.join("fliwheel").join("keys.txt"))
+        let primary = base.join("litewheel").join("keys.txt");
+        if primary.exists() {
+            return Some(primary);
+        }
+        let legacy = base.join("fliwheel").join("keys.txt");
+        if legacy.exists() {
+            return Some(legacy);
+        }
+        Some(primary)
     }
 
     pub fn load(path: &Path) -> KeyStore {

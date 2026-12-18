@@ -1,20 +1,21 @@
 //! Client for eapp's agent control channel.
 //!
 //! ```text
-//! fliwheel-ctl [--addr 127.0.0.1:7777] COMMAND [ARGS...] [; COMMAND ...]
-//! fliwheel-ctl press action 3 ; wait 30 ; shot out.png
+//! litewheel-ctl [--addr 127.0.0.1:7777] COMMAND [ARGS...] [; COMMAND ...]
+//! litewheel-ctl press action 3 ; wait 30 ; shot out.png
 //! ```
 //!
 //! With no command, reads commands from stdin, one per line. The address
-//! defaults to FLIWHEEL_CONTROL or 127.0.0.1:7777.
+//! defaults to LITEWHEEL_CONTROL, FLIWHEEL_CONTROL, or 127.0.0.1:7777.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut addr =
-        std::env::var("FLIWHEEL_CONTROL").unwrap_or_else(|_| "127.0.0.1:7777".to_string());
+    let mut addr = std::env::var("LITEWHEEL_CONTROL")
+        .or_else(|_| std::env::var("FLIWHEEL_CONTROL"))
+        .unwrap_or_else(|_| "127.0.0.1:7777".to_string());
     if args.first().map(String::as_str) == Some("--addr") && args.len() >= 2 {
         addr = args[1].clone();
         args.drain(..2);
@@ -22,7 +23,7 @@ fn main() {
     let stream = match TcpStream::connect(&addr) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("fliwheel-ctl: cannot connect to {}: {}", addr, e);
+            eprintln!("litewheel-ctl: cannot connect to {}: {}", addr, e);
             std::process::exit(2);
         }
     };

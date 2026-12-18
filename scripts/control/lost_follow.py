@@ -15,7 +15,7 @@ import tempfile
 
 from PIL import Image
 
-CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
+CTL = os.environ.get('LITEWHEEL_CTL') or os.environ.get('FLIWHEEL_CTL', 'litewheel-ctl')
 JACK = (195.0, 115.0)
 
 

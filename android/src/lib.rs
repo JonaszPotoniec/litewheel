@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fliwheel_core::gui::{ButtonCallback, RenderCallback, ScrollCallback, TakeControls};
-use fliwheel_core::sys::eapp::{Eapp, EappAudioEventQueue, EappKey, AUDIO_EVENT_PRELOAD};
+use litewheel_core::gui::{ButtonCallback, RenderCallback, ScrollCallback, TakeControls};
+use litewheel_core::sys::eapp::{Eapp, EappAudioEventQueue, EappKey, AUDIO_EVENT_PRELOAD};
 use jni::objects::{JClass, JIntArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -82,7 +82,7 @@ fn append_game_log(msg: &str) {
         "/sdcard/y1_game_log.txt",
     ] {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "[FliwheelNative] {}", msg);
+            let _ = writeln!(f, "[LitewheelNative] {}", msg);
             break;
         }
     }
@@ -120,7 +120,7 @@ fn init_session(env: &mut JNIEnv, bundle_path: JString, save_root: Option<String
     {
         let _ = android_logger::init_once(
             android_logger::Config::default()
-                .with_tag("FliwheelCore")
+                .with_tag("LitewheelCore")
                 .with_max_level(log::LevelFilter::Warn),
         );
     }
@@ -184,9 +184,9 @@ fn init_session(env: &mut JNIEnv, bundle_path: JString, save_root: Option<String
     let flush_saves = Arc::new(AtomicBool::new(false));
     let flush_saves_clone = Arc::clone(&flush_saves);
     let emu_thread = thread::Builder::new()
-        .name("FliwheelEmu".to_string())
+        .name("LitewheelEmu".to_string())
         .spawn(move || {
-            append_game_log(&format!("Fliwheel emulator worker thread started for {}", log_path));
+            append_game_log(&format!("Litewheel emulator worker thread started for {}", log_path));
             let start_time = std::time::Instant::now();
             let mut last_log_time = std::time::Instant::now();
             let mut last_seq = 0u64;
@@ -205,7 +205,7 @@ fn init_session(env: &mut JNIEnv, bundle_path: JString, save_root: Option<String
                 match system.run_cycles(1_000_000) {
                     Ok(()) => {}
                     Err(err) => {
-                        let err_msg = format!("Fliwheel fatal error in emulation thread: {:#010x?}", err);
+                        let err_msg = format!("Litewheel fatal error in emulation thread: {:#010x?}", err);
                         error!("{}", err_msg);
                         append_game_log(&err_msg);
                         break;
@@ -229,7 +229,7 @@ fn init_session(env: &mut JNIEnv, bundle_path: JString, save_root: Option<String
                     last_seq = cur_seq;
                 }
             }
-            append_game_log("Fliwheel emulator worker thread exited");
+            append_game_log("Litewheel emulator worker thread exited");
         })
         .ok();
 

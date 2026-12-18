@@ -1,12 +1,12 @@
 [package]
 license = "GPL-3.0-or-later"
-name = "fliwheel-desktop"
+name = "litewheel-desktop"
 version = "0.1.0"
 authors = ["Daniel Prilik <danielprilik@gmail.com>"]
 edition = "2018"
 
 [dependencies]
-fliwheel-core = { path = "../core/" }
+litewheel-core = { path = "../core/" }
 
 log = "0.4"
 pretty_env_logger = "0.3"

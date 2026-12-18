@@ -21,7 +21,7 @@ import tempfile
 import numpy as np
 from PIL import Image
 
-CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
+CTL = os.environ.get('LITEWHEEL_CTL') or os.environ.get('FLIWHEEL_CTL', 'litewheel-ctl')
 COL0, COLW = 34.0, 23.5   # x of column 1's centre, column pitch
 ROW5, ROWH = 120.0, 23.0  # y of row 5's centre, row pitch
 HALF = 9                  # half-width of a cell's sample window

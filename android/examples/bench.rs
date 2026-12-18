@@ -2,18 +2,18 @@
 //! guest instructions and prints how long it took.
 //!
 //! ```text
-//! adb push target/armv7-linux-androideabi/release/examples/bench /data/local/tmp/fliwheel_bench
-//! adb shell FLIWHEEL_EAPP_FIXED_CLOCK=1 /data/local/tmp/fliwheel_bench /storage/sdcard1/Games/Tetris/Tetris 30000000
+//! adb push target/armv7-linux-androideabi/release/examples/bench /data/local/tmp/litewheel_bench
+//! adb shell LITEWHEEL_EAPP_FIXED_CLOCK=1 /data/local/tmp/litewheel_bench /storage/sdcard1/Games/Tetris/Tetris 30000000
 //! ```
 //!
-//! `FLIWHEEL_EAPP_FIXED_CLOCK=1` makes the guest clock advance by a fixed
+//! `LITEWHEEL_EAPP_FIXED_CLOCK=1` makes the guest clock advance by a fixed
 //! step, so two builds render the same frames and the times compare.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use fliwheel_core::sys::eapp::Eapp;
+use litewheel_core::sys::eapp::Eapp;
 
 fn main() {
     let mut args = std::env::args().skip(1);

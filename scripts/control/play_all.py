@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EAPP = os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', 'eapp.exe' if os.name == 'nt' else 'eapp'))
+EAPP = os.environ.get('LITEWHEEL_EAPP') or os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', 'eapp.exe' if os.name == 'nt' else 'eapp'))
 ROUTES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes.json')))
 
 
@@ -66,7 +66,7 @@ def run(job):
     shutil.rmtree(saves, ignore_errors=True)
     route = ROUTES.get(gid, {})
     steps = route.get('steps') or generic_route(route)
-    env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'), **route.get('env', {}))
+    env = dict(os.environ, LITEWHEEL_SAVE_ROOT=os.path.join(out, '_saves'), **route.get('env', {}))
     log = open(os.path.join(d, 'eapp.log'), 'w', errors='replace')
     proc = subprocess.Popen([EAPP, path, '--headless', '--control', '127.0.0.1:%d' % port],
                             stdout=log, stderr=subprocess.STDOUT, env=env)

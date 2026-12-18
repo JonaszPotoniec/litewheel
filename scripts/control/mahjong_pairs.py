@@ -15,7 +15,7 @@ import tempfile
 
 from PIL import Image, ImageChops, ImageStat
 
-CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
+CTL = os.environ.get('LITEWHEEL_CTL') or os.environ.get('FLIWHEEL_CTL', 'litewheel-ctl')
 HIGHLIGHT = ((255, 206, 0), (206, 0, 41))  # the cursor frame's two colours
 TRIES = 10  # pairs to try when no two faces are identical
 MAX_SHUFFLES = 4  # in-game shuffles allowed when no free pair is left

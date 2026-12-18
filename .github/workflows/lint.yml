@@ -16,12 +16,12 @@ jobs:
           components: clippy
       - name: Test armv4t_emu
         run: cargo test --manifest-path vendor/armv4t_emu/Cargo.toml
-      - name: Test fliwheel-core (default and Android feature sets)
+      - name: Test litewheel-core (default and Android feature sets)
         run: |
-          cargo test -p fliwheel-core --lib
-          cargo test -p fliwheel-core --lib --no-default-features
-          cargo test -p fliwheel-core --test armv5
+          cargo test -p litewheel-core --lib
+          cargo test -p litewheel-core --lib --no-default-features
+          cargo test -p litewheel-core --test armv5
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets
-          cargo clippy -p fliwheel-core --no-default-features --lib
+          cargo clippy -p litewheel-core --no-default-features --lib

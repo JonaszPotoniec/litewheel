@@ -1,4 +1,4 @@
-use fliwheel_core::sys::eapp::{GlMemoryRegion, GlTraceFixture};
+use litewheel_core::sys::eapp::{GlMemoryRegion, GlTraceFixture};
 
 #[test]
 fn tetris_gl_trace_fixture_has_expected_shape() {

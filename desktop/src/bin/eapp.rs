@@ -3,13 +3,13 @@ extern crate log;
 
 use std::path::PathBuf;
 
-use fliwheel_core::sys::eapp::Eapp;
+use litewheel_core::sys::eapp::Eapp;
 use structopt::StructOpt;
 
 pub type DynResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(StructOpt, Debug)]
-#[structopt(name = "fliwheel-eapp")]
+#[structopt(name = "litewheel-eapp")]
 #[structopt(about = "Run a decrypted iPod clickwheel game headlessly via the EAPP runner.")]
 struct Args {
     /// Path to a bundle directory.
@@ -25,7 +25,7 @@ struct Args {
     headless: bool,
 
     /// Serve the agent control channel on ADDR (e.g. 127.0.0.1:7777); drive
-    /// it with `fliwheel-ctl`. Also read from FLIWHEEL_CONTROL.
+    /// it with `litewheel-ctl`. Also read from LITEWHEEL_CONTROL / FLIWHEEL_CONTROL.
     #[structopt(long)]
     control: Option<String>,
 }
@@ -33,6 +33,7 @@ struct Args {
 fn main() -> DynResult<()> {
     pretty_env_logger::formatted_builder()
         .filter(None, log::LevelFilter::Error)
+        .filter(Some("litewheel"), log::LevelFilter::Trace)
         .filter(Some("fliwheel"), log::LevelFilter::Trace)
         // Per-call import and draw logging costs real frame time; RUST_LOG raises
         // any of these for diagnostics.
@@ -50,11 +51,15 @@ fn main() -> DynResult<()> {
     if let Some(addr) = args
         .control
         .clone()
+        .or_else(|| std::env::var("LITEWHEEL_CONTROL").ok())
         .or_else(|| std::env::var("FLIWHEEL_CONTROL").ok())
     {
         // Headless control runs in lockstep by default (the guest advances only
-        // during a `wait`). FLIWHEEL_CONTROL_LOCKSTEP=0/1 overrides.
-        let lockstep = match std::env::var("FLIWHEEL_CONTROL_LOCKSTEP").as_deref() {
+        // during a `wait`). LITEWHEEL_CONTROL_LOCKSTEP / FLIWHEEL_CONTROL_LOCKSTEP=0/1 overrides.
+        let lockstep = match std::env::var("LITEWHEEL_CONTROL_LOCKSTEP")
+            .or_else(|_| std::env::var("FLIWHEEL_CONTROL_LOCKSTEP"))
+            .as_deref()
+        {
             Ok("0") => false,
             Ok("1") => true,
             _ => true,

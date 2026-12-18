@@ -323,7 +323,7 @@ impl Eapp {
         // #160(EGL_DRAW)) -- eglGetDisplay, eglGetCurrentSurface,
         // eglSwapBuffers.
         let name = super::nano_gl::nano_gl_name(ordinal);
-        if super::env_os("FLIWHEEL_NANO_GL_TRACE").is_some() {
+        if super::fliwheel_var_os("NANO_GL_TRACE").is_some() {
             log::info!(
                 target: "EAPP_GL",
                 "nano GL:{} {} r0={:#x} r1={:#x} r2={:#x} r3={:#x}",

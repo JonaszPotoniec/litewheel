@@ -84,12 +84,12 @@ const GL_IDENTITY_MATRIX: [f32; 16] = [
 /// internal pool allocator relies on that separation during initialization.
 const GAME_HEAP_BASE: u32 = 0x1900_0000;
 const GAME_HEAP_SIZE: usize = 64 * 1024 * 1024;
-const LEGACY_ENV_PREFIX: &str = "CLICKY_";
-const SAVE_DIR: &str = ".fliwheel-saves";
+const LEGACY_ENV_PREFIXES: &[&str] = &["FLIWHEEL_", "CLICKY_"];
+const SAVE_DIR: &str = ".litewheel-saves";
 /// `audio_fields` key holding the PCM pointer from `Audio:7`. Outside the
 /// descriptor's real 0x00..0x40 field range.
 const RAW_PCM_PTR_FIELD: u32 = 0x1000;
-const LEGACY_SAVE_DIR: &str = ".clicky-saves";
+const LEGACY_SAVE_DIRS: &[&str] = &[".fliwheel-saves", ".clicky-saves"];
 
 thread_local! {
     /// The process environment does not change while a title runs, and the
@@ -118,26 +118,39 @@ fn env_var(name: &str) -> Result<String, std::env::VarError> {
     }
 }
 
-/// Read a fliwheel runtime option by its suffix. New callers use the
-/// `FLIWHEEL_` namespace; the old `CLICKY_` spelling remains a deliberate,
-/// centralized compatibility alias for existing experiments and scripts.
+/// Read a litewheel runtime option by its suffix. New callers use the
+/// `LITEWHEEL_` namespace; the older `FLIWHEEL_` and `CLICKY_` spellings
+/// remain centralized compatibility aliases for existing experiments and scripts.
 ///
 /// Each option is read from the environment once per thread and then
 /// remembered: several are consulted on every import call or frame, and the
 /// environment does not change while a title runs.
 fn fliwheel_var_os(suffix: &str) -> Option<std::ffi::OsString> {
-    let current = format!("FLIWHEEL_{}", suffix);
-    let legacy = format!("{}{}", LEGACY_ENV_PREFIX, suffix);
-    env_os(&current).or_else(|| env_os(&legacy))
+    if let Some(v) = env_os(&format!("LITEWHEEL_{}", suffix)) {
+        return Some(v);
+    }
+    for prefix in LEGACY_ENV_PREFIXES {
+        if let Some(v) = env_os(&format!("{}{}", prefix, suffix)) {
+            return Some(v);
+        }
+    }
+    None
 }
 
 fn fliwheel_var(suffix: &str) -> Result<String, std::env::VarError> {
-    let current = format!("FLIWHEEL_{}", suffix);
-    match env_var(&current) {
-        Ok(value) => Ok(value),
-        Err(std::env::VarError::NotPresent) => env_var(&format!("{}{}", LEGACY_ENV_PREFIX, suffix)),
-        Err(error) => Err(error),
+    match env_var(&format!("LITEWHEEL_{}", suffix)) {
+        Ok(value) => return Ok(value),
+        Err(std::env::VarError::NotPresent) => {}
+        Err(error) => return Err(error),
     }
+    for prefix in LEGACY_ENV_PREFIXES {
+        match env_var(&format!("{}{}", prefix, suffix)) {
+            Ok(value) => return Ok(value),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::env::VarError::NotPresent)
 }
 
 /// Tetris' parsed-resource loader waits on async completions that only the
@@ -1459,7 +1472,7 @@ impl Eapp {
             hang_watch: (0, 0),
             hang_limit: fliwheel_var_os("EAPP_HANG_STEPS").and_then(|v| v.to_string_lossy().parse().ok()).unwrap_or(200_000_000),
             clock_spin: (u64::MAX, 0, 0),
-            pc_hooks: (std::env::var_os("FLIWHEEL_PC_HIST").is_some(), string_trace_enabled),
+            pc_hooks: (fliwheel_var_os("PC_HIST").is_some(), string_trace_enabled),
             pending_guest_calls: VecDeque::new(),
             guest_callback_batch_remaining: 0,
             staged_files: HashMap::new(),
@@ -1528,7 +1541,7 @@ impl Eapp {
             last_frame_result: 0,
             has_hle_loops: false,
             hle_ok: [false; 6],
-            hle_check: env_os("FLIWHEEL_HLE_CHECK").is_some(),
+            hle_check: fliwheel_var_os("HLE_CHECK").is_some(),
             hle_pending: None,
             hle_checked: (0, 0),
             async_dir_entries: Vec::new(),
@@ -1635,7 +1648,7 @@ impl Eapp {
             info!(target: "EAPP_GL", "lost_patch_render_call: patched 0x1803b924 BL target 0x18007260 -> 0x18007264");
         }
         eapp.bus.watch = Self::parse_watch_env();
-        if env_os("FLIWHEEL_NO_HLE").is_none() {
+        if fliwheel_var_os("NO_HLE").is_none() {
             for lp in hle_blit::Loop::ALL {
                 if eapp.loop_code_matches(lp) {
                     eapp.hle_ok[lp.index()] = true;
@@ -1691,7 +1704,7 @@ impl Eapp {
             warn!(target: "EAPP_IMPORT", "saves could not be flushed: {}", error);
         }
         self.save_store = SaveStore::new(root.into());
-        for old in [SAVE_DIR, LEGACY_SAVE_DIR] {
+        for old in std::iter::once(SAVE_DIR).chain(LEGACY_SAVE_DIRS.iter().copied()) {
             let old = self.metadata.bundle_dir.join(old);
             if let Err(error) = self.save_store.migrate_from(&old) {
                 warn!(target: "EAPP_IMPORT", "saves in {} could not be moved: {}", old.display(), error);
@@ -2213,7 +2226,7 @@ impl Eapp {
     }
 
     fn describe_host_path(&self, host_path: &Path) -> String {
-        for save_dir in [SAVE_DIR, LEGACY_SAVE_DIR] {
+        for save_dir in std::iter::once(SAVE_DIR).chain(LEGACY_SAVE_DIRS.iter().copied()) {
             if let Ok(rel) = host_path.strip_prefix(self.metadata.bundle_dir.join(save_dir)) {
                 return format!("{}/{}", save_dir, rel.display());
             }
@@ -8883,7 +8896,7 @@ impl Eapp {
     fn count_guest_pc(&mut self, pc: u32) {
         thread_local! {
             static HIST: std::cell::RefCell<(Option<String>, HashMap<u32, u64>, u64)> =
-                std::cell::RefCell::new((std::env::var("FLIWHEEL_PC_HIST").ok(), HashMap::new(), 0));
+                std::cell::RefCell::new((fliwheel_var("PC_HIST").ok(), HashMap::new(), 0));
         }
         let frame = self.frame_counter;
         HIST.with(|h| {
@@ -8902,7 +8915,7 @@ impl Eapp {
 
     fn music_library(&mut self) -> &music::MusicLibrary {
         if self.music.is_none() {
-            let dirs: Vec<PathBuf> = env_os("FLIWHEEL_MUSIC_DIR")
+            let dirs: Vec<PathBuf> = fliwheel_var_os("MUSIC_DIR")
                 .map(|v| std::env::split_paths(&v).collect())
                 .unwrap_or_default();
             let lib = music::MusicLibrary::load(&dirs, &self.metadata.bundle_dir);
@@ -9073,7 +9086,7 @@ impl Eapp {
             134 => self.now_playing.len() as u32,
             _ => 0,
         };
-        if env_os("FLIWHEEL_METADATA_TRACE").is_some() {
+        if fliwheel_var_os("METADATA_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "Metadata:{} r0={:#x} r1={:#x} r2={:#x} r3={:#x} lr={:#010x} -> {:#x}",
@@ -11559,7 +11572,7 @@ impl Eapp {
                                 }
                             }
                         }
-                        for save_dir in [SAVE_DIR, LEGACY_SAVE_DIR] {
+                        for save_dir in std::iter::once(SAVE_DIR).chain(LEGACY_SAVE_DIRS.iter().copied()) {
                             let p = self.metadata.bundle_dir.join(save_dir).join("UserTrivia/Packs");
                             if let Ok(read_dir) = fs::read_dir(&p) {
                                 for entry in read_dir.flatten() {
@@ -14387,7 +14400,9 @@ impl Eapp {
                 }
             }
         }
-        for root in [self.save_root(), self.metadata.bundle_dir.join(LEGACY_SAVE_DIR)] {
+        for root in std::iter::once(self.save_root())
+            .chain(LEGACY_SAVE_DIRS.iter().map(|d| self.metadata.bundle_dir.join(d)))
+        {
             let saved = root.join(normalized);
             if fs::metadata(&saved).map_or(false, |meta| meta.len() > 0) {
                 return Some(saved);
@@ -14398,7 +14413,7 @@ impl Eapp {
             let norm_lower = normalized.to_ascii_lowercase();
             if let Some(_sub) = norm_lower.strip_prefix("usertrivia/packs/") {
                 let sub_orig = &normalized["usertrivia/packs/".len()..];
-                for save_dir in [SAVE_DIR, LEGACY_SAVE_DIR] {
+                for save_dir in std::iter::once(SAVE_DIR).chain(LEGACY_SAVE_DIRS.iter().copied()) {
                     let saved = self.metadata.bundle_dir.join(save_dir).join("UserTrivia/Packs").join(sub_orig);
                     if saved.exists() {
                         return Some(saved);

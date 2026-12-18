@@ -49,7 +49,11 @@ impl MusicLibrary {
         let mut tracks: Vec<Track> = files.into_iter().map(|p| Track::read(&p)).collect();
         // FLIWHEEL_MUSIC_FORCE_MS=<ms> reports every track as that long, so a game that runs a
         // song to its end (musika) can be taken to its results screen in a short run.
-        if let Some(ms) = std::env::var("FLIWHEEL_MUSIC_FORCE_MS").ok().and_then(|v| v.parse::<u32>().ok()) {
+        if let Some(ms) = std::env::var("LITEWHEEL_MUSIC_FORCE_MS")
+            .or_else(|_| std::env::var("FLIWHEEL_MUSIC_FORCE_MS"))
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+        {
             for t in &mut tracks {
                 t.duration_ms = ms;
             }
