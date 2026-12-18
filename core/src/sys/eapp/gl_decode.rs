@@ -1,6 +1,16 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "gl-trace", derive(serde::Serialize, serde::Deserialize))]
+pub struct GlFileBacking {
+    pub path: String,
+    pub base_addr: u32,
+    pub len: u32,
+    pub offset: u32,
+}
+
 use super::rasterizer::TextureFormat;
+#[cfg(feature = "gl-trace")]
 use super::{
-    GlFileBacking, GlFrameRecord, GlImportRecord, GlMemorySnapshot, GlRegisterSnapshot,
+    GlFrameRecord, GlImportRecord, GlMemorySnapshot, GlRegisterSnapshot,
     GlStackWordSnapshot, GlTraceFixture,
 };
 
@@ -39,6 +49,7 @@ pub fn format_from_gl(internal_format: u32, pixel_type: u32) -> Option<TextureFo
     }
 }
 
+#[cfg(feature = "gl-trace")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextureUploadCandidate {
     pub ordinal45_seq: u64,
@@ -69,6 +80,7 @@ pub fn decode_fixed_16_16(word: u32) -> f32 {
     (word as i32) as f32 / 65536.0
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<u32> {
     let bytes = bytes_from_snapshot(snapshot);
     bytes
@@ -77,6 +89,7 @@ pub fn words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn bytes_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<u8> {
     (0..snapshot.bytes_hex.len())
         .step_by(2)
@@ -84,6 +97,7 @@ pub fn bytes_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn float_words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<f32> {
     words_from_snapshot(snapshot)
         .into_iter()
@@ -91,6 +105,7 @@ pub fn float_words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<f32> {
         .collect()
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn fixed_words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<f32> {
     words_from_snapshot(snapshot)
         .into_iter()
@@ -98,6 +113,7 @@ pub fn fixed_words_from_snapshot(snapshot: &GlMemorySnapshot) -> Vec<f32> {
         .collect()
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn texture_upload_candidates(fixture: &GlTraceFixture) -> Vec<TextureUploadCandidate> {
     let mut out = Vec::new();
     for frame in &fixture.frames {
@@ -119,10 +135,12 @@ pub fn texture_upload_candidates(fixture: &GlTraceFixture) -> Vec<TextureUploadC
     out
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn register<'a>(record: &'a GlImportRecord, name: &str) -> Option<&'a GlRegisterSnapshot> {
     record.registers.iter().find(|reg| reg.name == name)
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn stack_word<'a>(
     record: &'a GlImportRecord,
     offset: usize,
@@ -130,6 +148,7 @@ pub fn stack_word<'a>(
     record.stack_words.iter().find(|word| word.offset == offset)
 }
 
+#[cfg(feature = "gl-trace")]
 fn decode_texture_triplet(
     ord45: &GlImportRecord,
     ord4: &GlImportRecord,
@@ -178,6 +197,7 @@ fn decode_texture_triplet(
     })
 }
 
+#[cfg(feature = "gl-trace")]
 pub fn first_frame<'a>(fixture: &'a GlTraceFixture, first_frame: u64) -> Option<&'a GlFrameRecord> {
     fixture
         .frames

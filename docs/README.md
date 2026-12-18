@@ -1,25 +1,11 @@
-# fliwheel documentation
+# Technical Documentation
 
-The active documentation is organized around the decrypted EAPP runner.
+Reference notes for the EAPP runtime, ABI, and software renderer used by `fliwheel-core`:
 
-## Start here
-
-- [Current interactive matrix](game_tests/20260826_interactive_matrix.md)
-- [Per-game index](games/README.md)
-- [Baseline and reference checkouts](FLIWHEEL_BASELINE.md)
-- [PR #3 direct-HLE reference comparison](game_tests/20260828_pr3_reference_comparison.md)
-- [EAPP format](EAPP_FORMAT_SPECIFICATION.md)
-- [Runtime ABI](RUNTIME_ABI.md)
-- [OpenGL trace decoder report](EAPP_GL_TRACE_DECODER_REPORT.md)
-
-## Investigation notes
-
-`game_tests/` contains dated run reports and focused regression evidence.
-`games/` contains one page per decrypted bundle. The top-level technical notes
-cover shared renderer, input, save, and asset contracts.
-
-## Archived material
-
-`archive/` preserves the inherited Clicky firmware/web/decryption research for
-provenance. It is not part of the active workspace or build and should only be
-used when a current EAPP investigation needs historical context.
+- `EAPP_FORMAT_SPECIFICATION.md` — EAPP binary header, import table, and resource layout
+- `RUNTIME_ABI.md` — RetailOS import modules (`OpenGLES`, `Audio`, `AsyncFileIO`, `Filesytem`, `Metadata`, `miscTBD`), input bit layouts, and save persistence
+- `TETRIS_SAVE_FORMAT.md` — save file format notes
+- `POINTER_BACKED_DRAWS_ANALYSIS.md` — pointer-backed GL vertex/texture draw analysis
+- `EAPP_GL_TRACE_DECODER_REPORT.md` — OpenGLES trace decoding notes
+- `FLIWHEEL_BASELINE.md` — core baseline notes
+- `PER_TITLE_AUDIT.md` — per-title workaround audit

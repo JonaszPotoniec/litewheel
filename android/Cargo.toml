@@ -8,7 +8,7 @@ name = "fliwheel_android"
 crate-type = ["cdylib"]
 
 [dependencies]
-fliwheel-core = { path = "../core" }
+fliwheel-core = { path = "../core", default-features = false }
 jni = { version = "0.21", default-features = false }
 log = "0.4"
 android_logger = "0.13"

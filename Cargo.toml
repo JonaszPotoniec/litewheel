@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "desktop", "android", "runtime", "app/src-tauri"]
+members = ["core", "android", "desktop"]
 resolver = "2"
 exclude = ["vendor/armv4t_emu"]
 
@@ -7,8 +7,7 @@ exclude = ["vendor/armv4t_emu"]
 opt-level = 3
 lto = true
 codegen-units = 1
-# unwind: the audio decoder's catch_unwind guard needs it
-panic = "unwind"
+panic = "abort"
 debug = false
 [patch."https://github.com/daniel5151/armv4t_emu.git"]
 armv4t_emu = { path = "vendor/armv4t_emu" }

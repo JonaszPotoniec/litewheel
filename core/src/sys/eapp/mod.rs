@@ -14,9 +14,11 @@ use armv4t_emu::{reg, Cpu, Mode as ArmMode};
 use chrono::{Datelike, Local, Timelike};
 use thiserror::Error;
 
+#[cfg(feature = "control")]
 mod control;
 mod fairplay;
 mod gl_decode;
+#[cfg(feature = "gl-trace")]
 mod gl_trace;
 mod hle_blit;
 mod live_gl;
@@ -29,15 +31,18 @@ mod nano_gl;
 mod retail_gl;
 mod retail_io;
 mod usse;
+pub use gl_decode::{decode_fixed_16_16, format_from_gl, pix_payload_size, GlFileBacking};
+#[cfg(feature = "gl-trace")]
 pub use gl_decode::{
-    bytes_from_snapshot, decode_fixed_16_16, first_frame, fixed_words_from_snapshot,
-    float_words_from_snapshot, format_from_gl, pix_payload_size, register, stack_word,
-    texture_upload_candidates, words_from_snapshot, TextureUploadCandidate,
+    bytes_from_snapshot, first_frame, fixed_words_from_snapshot, float_words_from_snapshot,
+    register, stack_word, texture_upload_candidates, words_from_snapshot, TextureUploadCandidate,
 };
+#[cfg(feature = "gl-trace")]
 use gl_trace::hex_bytes;
+#[cfg(feature = "gl-trace")]
 pub use gl_trace::{
-    GlFileBacking, GlFrameRecord, GlImportRecord, GlMemoryRegion, GlMemorySnapshot,
-    GlRegisterSnapshot, GlStackWordSnapshot, GlTraceFixture, GlTraceRecorder, GlValueClass,
+    GlFrameRecord, GlImportRecord, GlMemoryRegion, GlMemorySnapshot, GlRegisterSnapshot,
+    GlStackWordSnapshot, GlTraceFixture, GlTraceRecorder, GlValueClass,
 };
 use live_gl::LiveGlState;
 pub use rasterizer::{
@@ -957,6 +962,7 @@ pub struct Eapp {
     /// live-GL inference path.
     retail_gl: Option<retail_gl::RetailGl>,
     /// Agent-native control channel; see `control`.
+    #[cfg(feature = "control")]
     control: Option<control::ControlState>,
     /// The now-playing list: `miscTBD:14` resolves a name, `Audio:40`
     /// registers it as a stream, `Metadata:127` appends a library track,
@@ -1064,6 +1070,7 @@ pub struct Eapp {
     /// with full args + return address, for reverse-engineering the GL stream.
     gl_trace_frames: Option<(u64, u64)>,
     /// Optional bounded OpenGLES capture recorder for machine-readable traces.
+    #[cfg(feature = "gl-trace")]
     gl_capture: Option<GlTraceRecorder>,
     staged_file_generation: u64,
     halted: bool,
@@ -1483,6 +1490,7 @@ impl Eapp {
             async_file_offsets: HashMap::new(),
             retail_io: Default::default(),
             retail_gl: None,
+            #[cfg(feature = "control")]
             control: None,
             now_playing: Vec::new(),
             pending_stream_name: None,
@@ -1527,6 +1535,7 @@ impl Eapp {
             async_dir_index: 0,
             async_dir_handle: 0,
             gl_trace_frames: None,
+            #[cfg(feature = "gl-trace")]
             gl_capture: None,
             staged_file_generation: 0,
             halted: false,
@@ -1657,16 +1666,6 @@ impl Eapp {
     /// every report while the finger rests (position 0 = right, 64 = top, counter-clockwise).
     pub fn wheel_touch(&self) -> WheelTouch {
         Arc::clone(&self.live_touch)
-    }
-
-    /// Whether the game has quit back to the iPod's menu.
-    ///
-    /// The shared runtime's frame routine copies its state into the first byte of the
-    /// application object every frame: 1 while running, 5 while closing down, and 6
-    /// once it has saved and torn down. The emulator halts, flushes saves, and sets
-    /// `finished` when that state is seen.
-    pub fn guest_finished(&self) -> bool {
-        self.is_finished()
     }
 
     pub fn render_callback(&self) -> RenderCallback {
@@ -1940,6 +1939,7 @@ impl Eapp {
     }
 
     /// Enable bounded JSON-friendly OpenGLES trace capture.
+    #[cfg(feature = "gl-trace")]
     pub fn enable_gl_capture(
         &mut self,
         start_frame: u64,
@@ -1956,6 +1956,7 @@ impl Eapp {
     }
 
     /// Drain the current GL capture into a fixture with metadata filled in.
+    #[cfg(feature = "gl-trace")]
     pub fn take_gl_trace_fixture(&mut self) -> Option<GlTraceFixture> {
         let recorder = self.gl_capture.take()?;
         let mut fixture = recorder.finalize();
@@ -1969,6 +1970,7 @@ impl Eapp {
     }
 
     /// Serialize the active GL capture as JSON.
+    #[cfg(feature = "gl-trace")]
     pub fn write_gl_trace_fixture(&mut self, path: impl AsRef<Path>) -> Result<(), std::io::Error> {
         let fixture = match self.take_gl_trace_fixture() {
             Some(fixture) => fixture,
@@ -1980,6 +1982,7 @@ impl Eapp {
         fs::write(path, json)
     }
 
+    #[cfg(feature = "gl-trace")]
     fn capture_open_gl_import(&mut self, ordinal: u32, pc: u32, lr: u32, args: [u32; 4], ret: u32) {
         let Some((start, end)) = self.gl_capture.as_ref().map(|r| r.capture_range()) else {
             return;
@@ -2021,6 +2024,7 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "gl-trace")]
     fn capture_registers(
         &mut self,
         pc: u32,
@@ -2044,6 +2048,7 @@ impl Eapp {
         registers
     }
 
+    #[cfg(feature = "gl-trace")]
     fn capture_register(
         &mut self,
         name: impl Into<String>,
@@ -2072,6 +2077,7 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "gl-trace")]
     fn capture_stack_words(
         &mut self,
         stack_bytes: &[u8],
@@ -2101,6 +2107,7 @@ impl Eapp {
         words
     }
 
+    #[cfg(feature = "gl-trace")]
     fn classify_trace_value(&self, value: u32) -> GlValueClass {
         match self.memory_region(value) {
             GlMemoryRegion::WorkRam => GlValueClass::MappedPointer,
@@ -2115,6 +2122,7 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "gl-trace")]
     fn memory_region(&self, value: u32) -> GlMemoryRegion {
         let work_end = WORK_RAM_BASE.saturating_add(WORK_RAM_SIZE as u32);
         let image_end = FILE_VMA_BASE.saturating_add(self.bus.image_len);
@@ -2129,10 +2137,12 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "gl-trace")]
     fn snapshot_memory(&mut self, addr: u32, len: usize) -> GlMemorySnapshot {
         self.snapshot_memory_with_bytes(addr, len).0
     }
 
+    #[cfg(feature = "gl-trace")]
     fn snapshot_memory_with_bytes(&mut self, addr: u32, len: usize) -> (GlMemorySnapshot, Vec<u8>) {
         let region = self.memory_region(addr);
         if addr == 0 || len == 0 {
@@ -2870,6 +2880,7 @@ impl Eapp {
         if self.pc_hooks.0 {
             self.count_guest_pc(pc);
         }
+        #[cfg(feature = "control")]
         self.control_trace_pc(pc);
         self.observe_audio_guest_pc(pc);
         if self.pc_hooks.1 {
@@ -3107,6 +3118,7 @@ impl Eapp {
             }
         } };
 
+        #[cfg(feature = "gl-trace")]
         if &*import.module == "OpenGLES" && !self.nano_abi {
             self.capture_open_gl_import(import.ordinal, pc, lr, args, ret);
         }
@@ -7958,20 +7970,23 @@ impl Eapp {
                     }
                     _ => Self::input_state_bits(&state),
                 };
-                // Touch from the desktop/web frontends (control channel or
+                // Touch from the desktop/control frontends (control channel or
                 // `wheel_touch()`); the Android bridge reports through
                 // `state.wheel_touch` instead.
-                let frontend_touch = self
+                #[cfg(feature = "control")]
+                let control_touch = self
                     .control
                     .as_ref()
                     .and_then(|c| c.touch)
                     .filter(|(_, until)| *until >= self.frame_counter)
-                    .map(|(raw, _)| raw)
-                    .or_else(|| {
-                        // A frontend's finger counts until 150 ms after its last report.
-                        let t = *self.live_touch.lock().unwrap();
-                        t.filter(|(_, at)| at.elapsed() < std::time::Duration::from_millis(150)).map(|(p, _)| p)
-                    });
+                    .map(|(raw, _)| raw);
+                #[cfg(not(feature = "control"))]
+                let control_touch: Option<u8> = None;
+                let frontend_touch = control_touch.or_else(|| {
+                    // A frontend's finger counts until 150 ms after its last report.
+                    let t = *self.live_touch.lock().unwrap();
+                    t.filter(|(_, at)| at.elapsed() < std::time::Duration::from_millis(150)).map(|(p, _)| p)
+                });
                 let wheel_bits = if self.metadata.title == "1B200" {
                     if let Some(bits) = self.lost_touch_bits(&state) {
                         bits
@@ -8170,6 +8185,7 @@ impl Eapp {
     /// Serve the agent-native control channel on `addr` (e.g.
     /// `127.0.0.1:7777`). Commands are applied at guest frame boundaries.
     /// With `lockstep`, the guest advances only while a `wait` is pending.
+    #[cfg(feature = "control")]
     pub fn enable_control(&mut self, addr: &str, lockstep: bool) -> std::io::Result<()> {
         let rx = control::spawn(addr)?;
         self.control = Some(control::ControlState::new(rx, lockstep));
@@ -8197,6 +8213,7 @@ impl Eapp {
 
     /// Drain control requests and answer frame waiters. Runs once per guest
     /// frame, after the frame vector returns.
+    #[cfg(feature = "control")]
     fn poll_control(&mut self) {
         let Some(ctl) = self.control.as_mut() else { return };
         let frame = self.frame_counter;
@@ -8232,6 +8249,7 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "control")]
     fn handle_control_request(&mut self, req: control::ControlRequest) {
         let frame = self.frame_counter;
         {
@@ -8314,6 +8332,7 @@ impl Eapp {
         }
     }
 
+    #[cfg(feature = "control")]
     fn apply_control_input(&self, state: &mut EappInputState, apply_wheel: bool) {
         let Some(ctl) = self.control.as_ref() else { return };
         for (key, _) in &ctl.holds {
@@ -8347,6 +8366,7 @@ impl Eapp {
             self.input_script_wheel_frame = Some(self.frame_counter);
         }
         self.apply_env_input_script(&mut state, apply_script_wheel);
+        #[cfg(feature = "control")]
         self.apply_control_input(&mut state, apply_script_wheel);
         state
     }
@@ -8830,6 +8850,7 @@ impl Eapp {
 
     /// The control channel's `trace ADDR [N]`: log r0..r12, sp and lr when
     /// the guest reaches a traced PC.
+    #[cfg(feature = "control")]
     fn control_trace_pc(&mut self, pc: u32) {
         let Some(ctl) = self.control.as_mut() else { return };
         if ctl.traces.is_empty() {
@@ -11776,7 +11797,14 @@ impl Eapp {
         if let Ok(v) = fliwheel_var("VIRTUAL_CLOCK") {
             return v == "1" || v == "true";
         }
-        self.control.as_ref().is_some_and(|c| c.lockstep)
+        #[cfg(feature = "control")]
+        {
+            self.control.as_ref().is_some_and(|c| c.lockstep)
+        }
+        #[cfg(not(feature = "control"))]
+        {
+            false
+        }
     }
 
     fn handle_misc9_time_api(&mut self, args: [u32; 4]) -> u32 {
@@ -12268,6 +12296,7 @@ impl Eapp {
                 }
                 self.last_frame_result = r0;
                 self.pace_frame();
+                #[cfg(feature = "control")]
                 self.poll_control();
                 self.maybe_log_startup_progress();
                 self.frame_import_counts.fill(0);
@@ -14239,14 +14268,21 @@ impl Eapp {
     /// Whether any of the per-PC hooks in `step` can act on this run.
     #[inline]
     fn step_hooks_live(&self) -> bool {
-        self.step_hooks_env
+        let base = self.step_hooks_env
             || self.title_hooks.0
             || self.title_hooks.1
             || self.pc_hooks.0
             || self.pc_hooks.1
             || self.live_gl.is_some()
-            || !self.guest_pc_trace_pcs.is_empty()
-            || self.control.as_ref().is_some_and(|c| !c.traces.is_empty())
+            || !self.guest_pc_trace_pcs.is_empty();
+        #[cfg(feature = "control")]
+        {
+            base || self.control.as_ref().is_some_and(|c| !c.traces.is_empty())
+        }
+        #[cfg(not(feature = "control"))]
+        {
+            base
+        }
     }
 
     /// The guest ran `SWI 0x123456` at `pc` (the CPU has already moved past it).
@@ -15519,34 +15555,6 @@ fn plist_value_after<'a>(dict: &'a str, name: &str, tag: &str) -> Option<&'a str
 /// The executable `Manifest.plist` lists for a games platform. Platform 1 is
 /// the 5G/5.5G iPod, the device this runner models; platform 2 and later are
 /// builds for the nano 3G, classic and nano 4G, which import other modules.
-/// Whether a bundle's manifest lists a build for `platform` (1 = 5G,
-/// 2 = nano 3G / classic) whose executable is present.
-pub fn bundle_has_platform(bundle_dir: &Path, platform: u32) -> bool {
-    manifest_platform_executable(bundle_dir, platform).is_some()
-}
-
-/// The executable a bundle's manifest lists for `platform`, if present.
-pub fn bundle_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
-    manifest_platform_executable(bundle_dir, platform)
-}
-
-/// Where a bundle keeps its saves when `FLIWHEEL_SAVE_ROOT` is unset.
-pub fn bundle_save_dir(bundle_dir: &Path) -> PathBuf {
-    bundle_dir.join(SAVE_DIR)
-}
-
-/// Whether the executable at `exe_path` can run: plaintext already, or
-/// decryptable with the keys in the user's key file.
-pub fn executable_unlocked(exe_path: &Path) -> bool {
-    let Ok(exe) = fs::read(exe_path) else { return false };
-    fairplay::is_plaintext(&exe) || fairplay::decrypt_executable(exe_path, &exe).is_ok()
-}
-
-/// Parse key-file text and keep only well-formed `account` and `content` lines.
-pub fn valid_key_lines(text: &str) -> Vec<String> {
-    fairplay::valid_key_lines(text)
-}
-
 fn manifest_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
     let text = fs::read_to_string(bundle_dir.join("Manifest.plist")).ok()?;
     let start = text.find("<key>Platforms</key>")?;

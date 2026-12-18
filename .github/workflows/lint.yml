@@ -1,4 +1,4 @@
-name: Lint
+name: Lint & Test
 
 on:
   push:
@@ -7,14 +7,21 @@ on:
     branches: [main]
 
 jobs:
-  clippy:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Audio (rodio) and window (minifb) headers for the desktop runner.
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev libwayland-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      # The Tauri app needs each platform's webview libraries; the release workflow builds it.
-      - run: cargo clippy --workspace --exclude fliwheel-app --all-targets --all-features
+      - name: Test armv4t_emu
+        run: cargo test --manifest-path vendor/armv4t_emu/Cargo.toml
+      - name: Test fliwheel-core (default and Android feature sets)
+        run: |
+          cargo test -p fliwheel-core --lib
+          cargo test -p fliwheel-core --lib --no-default-features
+          cargo test -p fliwheel-core --test armv5
+      - name: Clippy
+        run: |
+          cargo clippy --workspace --all-targets
+          cargo clippy -p fliwheel-core --no-default-features --lib

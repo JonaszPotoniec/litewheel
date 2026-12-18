@@ -23,13 +23,7 @@ pub enum GlMemoryRegion {
     Unmapped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GlFileBacking {
-    pub path: String,
-    pub base_addr: u32,
-    pub len: u32,
-    pub offset: u32,
-}
+pub use super::gl_decode::GlFileBacking;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlMemorySnapshot {
