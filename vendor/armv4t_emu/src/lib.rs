@@ -184,6 +184,7 @@ impl Cpu {
     ///
     /// As a testing convenience, this method returns false if a undefined
     /// instruction exception is triggered.
+    #[inline(always)]
     pub fn step(&mut self, mem: &mut impl Memory) -> bool {
         let mut mem = AlignmentWrapper::new(mem);
 
@@ -253,6 +254,12 @@ impl Cpu {
     #[inline]
     pub fn reg_set(&mut self, mode: Mode, reg: Reg, val: u32) {
         self.reg.set(mode.reg_bank(), reg, val)
+    }
+
+    /// The program counter (not banked, so no mode lookup).
+    #[inline(always)]
+    pub fn pc(&self) -> u32 {
+        self.reg[reg::PC]
     }
 
     /// Returns a register's value.

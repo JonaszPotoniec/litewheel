@@ -87,45 +87,37 @@ impl Instruction {
 
     #[inline]
     fn decode(inst: u16) -> Instruction {
-        match (inst >> 13) & 7 {
-            0 => {
+        match inst >> 12 {
+            0x0 | 0x1 => {
                 if (inst & 0xf800) == 0x1800 {
                     Instruction::AddSub
                 } else {
                     Instruction::Shifted
                 }
             }
-            1 => Instruction::ImmOp,
-            2 => {
-                if (inst & 0xfc00) == 0x4000 {
-                    Instruction::AluOp
-                } else if (inst & 0xfc00) == 0x4400 {
-                    Instruction::HiRegBx
-                } else if (inst & 0xf800) == 0x4800 {
+            0x2 | 0x3 => Instruction::ImmOp,
+            0x4 => {
+                if (inst & 0x0800) != 0 {
                     Instruction::PcLoad
-                } else if (inst & 0xf200) == 0x5000 {
+                } else if (inst & 0x0400) != 0 {
+                    Instruction::HiRegBx
+                } else {
+                    Instruction::AluOp
+                }
+            }
+            0x5 => {
+                if (inst & 0x0200) == 0 {
                     Instruction::SingleXferR
-                } else if (inst & 0xf200) == 0x5200 {
+                } else {
                     Instruction::HwSgnXfer
-                } else {
-                    Instruction::Undefined
                 }
             }
-            3 => Instruction::SingleXferI,
-            4 => Instruction::HwXferI,
-            5 => {
-                if (inst & 0xf000) == 0xa000 {
-                    Instruction::LoadAddr
-                } else if (inst & 0xf000) == 0x9000 {
-                    Instruction::SpXfer
-                } else {
-                    Instruction::Undefined
-                }
-            }
-            6 => {
-                if (inst & 0xf000) == 0xc000 {
-                    Instruction::BlockXfer
-                } else if (inst & 0xff00) == 0xb000 {
+            0x6 | 0x7 => Instruction::SingleXferI,
+            0x8 => Instruction::HwXferI,
+            0x9 => Instruction::SpXfer,
+            0xa => Instruction::LoadAddr,
+            0xb => {
+                if (inst & 0xff00) == 0xb000 {
                     Instruction::SpAdd
                 } else if (inst & 0xf600) == 0xb400 {
                     Instruction::PushPop
@@ -133,19 +125,22 @@ impl Instruction {
                     Instruction::Undefined
                 }
             }
-            7 => {
-                if (inst & 0xf000) == 0xf000 {
-                    Instruction::LongBranch
-                } else if (inst & 0xf800) == 0xe000 {
-                    Instruction::Branch
-                } else if (inst & 0xff00) == 0xdf00 {
+            0xc => Instruction::BlockXfer,
+            0xd => {
+                if (inst & 0xff00) == 0xdf00 {
                     Instruction::SoftwareInt
-                } else if (inst & 0xf000) == 0xd000 {
+                } else {
                     Instruction::CondBranch
+                }
+            }
+            0xe => {
+                if (inst & 0x0800) == 0 {
+                    Instruction::Branch
                 } else {
                     Instruction::Undefined
                 }
             }
+            0xf => Instruction::LongBranch,
             _ => unreachable!(),
         }
     }
@@ -623,9 +618,25 @@ mod test {
         check!(Undefined,   0xe800);
     }
 
+    #[test]
+    fn decode_matches_linear_scan() {
+        for inst in 0u16..=u16::MAX {
+            let expected = INST_MATCH_ORDER
+                .iter()
+                .copied()
+                .find(|t| {
+                    let (mask, test) = t.pattern();
+                    (inst ^ test) & mask == 0
+                })
+                .unwrap();
+            assert_eq!(Instruction::decode(inst), expected, "{:#06x}", inst);
+        }
+    }
+
     macro_rules! emutest {
         ($name:ident, $mem_checks: expr) => {
             #[test]
+            #[cfg(feature = "emutest")]
             fn $name() {
                 use crate::{ExampleMem, Mode};
 

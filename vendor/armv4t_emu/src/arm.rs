@@ -52,7 +52,49 @@ const INST_MATCH_ORDER: [Instruction; 18] = [
     Instruction::Undefined,
 ];
 
+/// `COND_PASS[cond] >> (cpsr >> 28) & 1`: whether a condition holds for each
+/// NZCV value (32 bytes, fits in one cache line).
+static COND_PASS: [u16; 16] = cond_table();
+
+const fn cond_table() -> [u16; 16] {
+    let mut table = [0u16; 16];
+    let mut cond = 0;
+    while cond < 16 {
+        let mut flags = 0;
+        while flags < 16 {
+            let n = (flags >> 3) & 1 == 1;
+            let z = (flags >> 2) & 1 == 1;
+            let c = (flags >> 1) & 1 == 1;
+            let v = flags & 1 == 1;
+            let pass = match cond {
+                0x0 => z,
+                0x1 => !z,
+                0x2 => c,
+                0x3 => !c,
+                0x4 => n,
+                0x5 => !n,
+                0x6 => v,
+                0x7 => !v,
+                0x8 => c && !z,
+                0x9 => !c || z,
+                0xA => n == v,
+                0xB => n != v,
+                0xC => !z && n == v,
+                0xD => z || n != v,
+                _ => true,
+            };
+            if pass {
+                table[cond] |= 1 << flags;
+            }
+            flags += 1;
+        }
+        cond += 1;
+    }
+    table
+}
+
 /// Bits 27..20 and 7..4 of an ARM instruction: the decoding key.
+#[allow(dead_code)]
 const DECODE_KEY_MASK: u32 = 0x0ff0_00f0;
 
 /// For each decoding key (bits 27..20 then 7..4), the first entry of
@@ -297,10 +339,10 @@ impl Cpu {
 
     /// Executes one instruction and returns whether the CPU should continue
     /// executing.
+    #[inline(always)]
     pub(crate) fn execute_arm(&mut self, mmu: &mut impl Memory) -> bool {
         let pc = self.reg[reg::PC];
         let inst = mmu.x32(pc);
-        let inst_type = self::Instruction::decode(inst);
 
         let cond = inst.extract(28, 4);
         let cpsr = self.reg[reg::CPSR];
@@ -315,7 +357,7 @@ impl Cpu {
                 cond,
                 cflags
             );
-            trace!("Instruction: {:?}", inst_type);
+            trace!("Instruction: {:?}", self::Instruction::decode(inst));
         }
         #[cfg(feature = "advanced_disasm")]
         {
@@ -346,16 +388,19 @@ impl Cpu {
             return true;
         }
 
-        if !cond_met(cond, cpsr) {
+        if (COND_PASS[cond as usize] >> (cpsr >> 28)) & 1 == 0 {
             if crate::trace_on() {
                 trace!("cond not met");
             }
             return true;
         }
 
-        if self.execute_arm_v5(inst, pc, mmu) {
+        // All 5 ARMv5TE patterns live in class 0b000 with bit 4 or bit 7 set.
+        if (inst & 0x0e00_0000) == 0 && (inst & 0x90) != 0 && self.execute_arm_v5(inst, pc, mmu) {
             return true;
         }
+
+        let inst_type = self::Instruction::decode(inst);
 
         use self::Instruction::*;
         match inst_type {
@@ -913,9 +958,41 @@ mod test {
         }
     }
 
+    #[test]
+    fn cond_table_matches_cond_met() {
+        for cond in 0..16u32 {
+            for flags in 0..16u32 {
+                let cpsr = flags << 28;
+                let fast = ((COND_PASS[cond as usize] >> (cpsr >> 28)) & 1) != 0;
+                assert_eq!(fast, cond_met(cond, cpsr), "cond={:#x} flags={:04b}", cond, flags);
+            }
+        }
+    }
+
+    #[test]
+    fn v5_guard_covers_all_v5_patterns() {
+        const V5_PATTERNS: [(u32, u32); 5] = [
+            (0x0fff_fff0, 0x012f_ff30), // BLX <Rm>
+            (0x0fff_0ff0, 0x016f_0f10), // CLZ
+            (0x0f90_0ff0, 0x0100_0050), // QADD and friends
+            (0x0f90_0090, 0x0100_0080), // the DSP multiplies
+            (0x0e10_00d0, 0x0000_00d0), // LDRD / STRD
+        ];
+        for key in 0..4096u32 {
+            let bits = ((key >> 4) << 20) | ((key & 0xf) << 4);
+            let guarded = (bits & 0x0e00_0000) == 0 && (bits & 0x90) != 0;
+            for &(mask, test) in &V5_PATTERNS {
+                if (bits ^ test) & mask & 0x0ff0_00f0 == 0 {
+                    assert!(guarded, "v5 pattern ({:#x}, {:#x}) missed by guard at key {:#x}", mask, test, key);
+                }
+            }
+        }
+    }
+
     macro_rules! emutest {
         ($name:ident, $mem_checks: expr) => {
             #[test]
+            #[cfg(feature = "emutest")]
             fn $name() {
                 use crate::ExampleMem;
 

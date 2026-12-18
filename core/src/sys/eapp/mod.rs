@@ -18,6 +18,7 @@ mod control;
 mod fairplay;
 mod gl_decode;
 mod gl_trace;
+mod hle_blit;
 mod live_gl;
 mod rasterizer;
 mod retail_files;
@@ -1044,9 +1045,16 @@ pub struct Eapp {
     live_touch: WheelTouch,
     /// What the guest's frame callback returned last.
     last_frame_result: u32,
-    /// The frame of the last file call, and the frame the game first asked to quit.
-    last_io_frame: u64,
-    exit_requested_at: Option<u64>,
+    /// True only when at least one native pixel loop (`hle_blit::Loop`) matched
+    /// the loaded binary at init; keeps non-matching titles out of the HLE path.
+    has_hle_loops: bool,
+    /// Per native loop (`hle_blit::Loop`): whether its code matched at init.
+    hle_ok: [bool; 6],
+    /// `FLIWHEEL_HLE_CHECK`: compare each native loop with the interpreter.
+    hle_check: bool,
+    /// In check mode, the native outcome of the loop the interpreter is in.
+    hle_pending: Option<(hle_blit::Loop, hle_blit::Outcome)>,
+    hle_checked: (u64, u64),
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
@@ -1510,8 +1518,11 @@ impl Eapp {
             audio_events: Arc::new(Mutex::new(VecDeque::new())),
             live_touch: Arc::new(Mutex::new(None)),
             last_frame_result: 0,
-            last_io_frame: 0,
-            exit_requested_at: None,
+            has_hle_loops: false,
+            hle_ok: [false; 6],
+            hle_check: env_os("FLIWHEEL_HLE_CHECK").is_some(),
+            hle_pending: None,
+            hle_checked: (0, 0),
             async_dir_entries: Vec::new(),
             async_dir_index: 0,
             async_dir_handle: 0,
@@ -1615,6 +1626,15 @@ impl Eapp {
             info!(target: "EAPP_GL", "lost_patch_render_call: patched 0x1803b924 BL target 0x18007260 -> 0x18007264");
         }
         eapp.bus.watch = Self::parse_watch_env();
+        if env_os("FLIWHEEL_NO_HLE").is_none() {
+            for lp in hle_blit::Loop::ALL {
+                if eapp.loop_code_matches(lp) {
+                    eapp.hle_ok[lp.index()] = true;
+                    eapp.has_hle_loops = true;
+                    info!(target: "EAPP", "{:?} pixel loop: native=true", lp);
+                }
+            }
+        }
         Ok(eapp)
     }
 
@@ -1639,27 +1659,14 @@ impl Eapp {
         Arc::clone(&self.live_touch)
     }
 
-    /// Whether the game has quit back to the iPod's menu and finished saving.
+    /// Whether the game has quit back to the iPod's menu.
     ///
-    /// A game asks to quit by setting the first byte of its application object (the
-    /// object RetailOS hands it at launch) to 6; it is 1 while the game runs. Seen in
-    /// EA (Tetris, Sudoku, Spore), PopCap (Peggle, Bejeweled), Mini Golf and Texas
-    /// Hold'em. Several are still saving when they set it, so this waits until the
-    /// state has held for 45 frames and no file call has come for 30.
-    pub fn guest_finished(&mut self) -> bool {
-        if self.app_object == 0 || self.bootstrap_phase != BootstrapPhase::Running {
-            return false;
-        }
-        let state = self.read_guest_bytes(self.app_object, 1).map(|b| b[0]).unwrap_or(0);
-        if state != 6 {
-            self.exit_requested_at = None;
-            return false;
-        }
-        if self.exit_requested_at.is_none() {
-            info!(target: "EAPP", "frame {}: the game asked to quit (app state 6)", self.frame_counter);
-        }
-        let at = *self.exit_requested_at.get_or_insert(self.frame_counter);
-        self.frame_counter.saturating_sub(at) >= 45 && self.frame_counter.saturating_sub(self.last_io_frame) >= 30
+    /// The shared runtime's frame routine copies its state into the first byte of the
+    /// application object every frame: 1 while running, 5 while closing down, and 6
+    /// once it has saved and torn down. The emulator halts, flushes saves, and sets
+    /// `finished` when that state is seen.
+    pub fn guest_finished(&self) -> bool {
+        self.is_finished()
     }
 
     pub fn render_callback(&self) -> RenderCallback {
@@ -1721,6 +1728,16 @@ impl Eapp {
         self.finished.load(Ordering::Relaxed)
     }
 
+    /// The emulator has stopped (a fault, or the game quit): running it does nothing.
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    /// Frames the game has finished since it started.
+    pub fn frame_count(&self) -> u64 {
+        self.frame_counter
+    }
+
     /// The frame vector's context byte is the game's lifecycle state, which
     /// it copies to `app_object[0]` before returning: 0 init, 1 frame,
     /// 5 suspend or quit, 6 ending. Tetris's Quit saves, then stays in 6 and
@@ -1728,10 +1745,13 @@ impl Eapp {
     /// it shows the last frame ("SAVING") forever. LOST and the Sims engine
     /// get their reason byte from the host instead, so they are left out.
     fn game_has_ended(&mut self) -> bool {
-        if self.metadata.title == "1B200" || self.is_sims_engine() || self.frame_context == 0 {
+        if self.metadata.title == "1B200" || self.is_sims_engine() {
             return false;
         }
-        self.read_guest_u8(self.frame_context) == Some(6)
+        if self.frame_context != 0 && self.read_guest_u8(self.frame_context) == Some(6) {
+            return true;
+        }
+        self.app_object != 0 && self.read_guest_u8(self.app_object) == Some(6)
     }
 
     pub fn halt(&self) {
@@ -1740,17 +1760,23 @@ impl Eapp {
 
     pub fn run(&mut self) -> FatalMemResult<()> {
         while !self.halted && !self.stop_signal.load(Ordering::Relaxed) {
-            self.step()?;
+            if self.run_plain(u64::MAX)? == 0 {
+                self.step()?;
+            }
         }
         Ok(())
     }
 
     pub fn run_cycles(&mut self, cycles: usize) -> FatalMemResult<()> {
-        for _ in 0..cycles {
-            if self.halted || self.stop_signal.load(Ordering::Relaxed) {
-                break;
+        let mut left = cycles as u64;
+        while left > 0 && !self.halted && !self.stop_signal.load(Ordering::Relaxed) {
+            match self.run_plain(left)? {
+                0 => {
+                    self.step()?;
+                    left -= 1;
+                }
+                n => left = left.saturating_sub(n),
             }
-            self.step()?;
         }
         Ok(())
     }
@@ -2451,16 +2477,7 @@ impl Eapp {
         if self.frame_counter != self.hang_watch.0 {
             self.hang_watch = (self.frame_counter, self.step_counter);
         } else if self.step_counter - self.hang_watch.1 == self.hang_limit {
-            let mode = self.cpu.mode();
-            let regs: Vec<String> = (0..16u8).map(|r| format!("{:08x}", self.cpu.reg_get(mode, r))).collect();
-            warn!(
-                target: "EAPP",
-                "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
-                self.frame_counter,
-                self.hang_limit,
-                self.format_recent_pcs(),
-                regs.join(" ")
-            );
+            self.report_hang();
         }
         if self.bus.hw_dma_dirty
             && self.live_gl.is_some()
@@ -2473,7 +2490,34 @@ impl Eapp {
         {
             self.maybe_present_dma_frame();
         }
-        let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+        self.step_guest()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn report_hang(&mut self) {
+        let mode = self.cpu.mode();
+        let regs: Vec<String> = (0..16u8)
+            .map(|r| format!("{:08x}", self.cpu.reg_get(mode, r)))
+            .collect();
+        warn!(
+            target: "EAPP",
+            "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
+            self.frame_counter,
+            self.hang_limit,
+            self.format_recent_pcs(),
+            regs.join(" ")
+        );
+    }
+
+    /// One guest instruction: the bootstrap and import trampolines, the
+    /// per-PC hooks, then the CPU.
+    #[inline(always)]
+    fn step_guest(&mut self) -> FatalMemResult<()> {
+        let pc = self.cpu.pc();
+        if self.has_hle_loops && self.hle_check {
+            self.hle_check_exit(pc);
+        }
         self.record_pc(pc);
         // Surface the current PC to the bus so write-watchpoint hits can be
         // tagged with the writer's PC. Set before `cpu.step`, which may emit
@@ -2484,13 +2528,13 @@ impl Eapp {
         self.bus.watch_frame = self.frame_counter;
         // Only write watchpoints read the register snapshot.
         if self.bus.watch.is_some() {
-        let mode = self.cpu.mode();
-        for idx in 0..4 {
-            self.bus.pending_regs[idx] = self.cpu.reg_get(mode, idx as u8);
-        }
-        self.bus.pending_lr = self.cpu.reg_get(mode, reg::LR);
-        self.bus.pending_sp = self.cpu.reg_get(mode, reg::SP);
-        self.bus.trace_memcpy(pc);
+            let mode = self.cpu.mode();
+            for idx in 0..4 {
+                self.bus.pending_regs[idx] = self.cpu.reg_get(mode, idx as u8);
+            }
+            self.bus.pending_lr = self.cpu.reg_get(mode, reg::LR);
+            self.bus.pending_sp = self.cpu.reg_get(mode, reg::SP);
+            self.bus.trace_memcpy(pc);
         }
         if pc == BOOTSTRAP_RETURN_PC || (pc == 0 && self.bootstrap_phase != BootstrapPhase::Done) {
             self.handle_bootstrap_return();
@@ -2513,6 +2557,151 @@ impl Eapp {
         // fire makes every instruction cheaper (Spore draws in software and
         // runs ~9M instructions a frame).
         if self.step_hooks_live() {
+            self.run_step_hooks(pc);
+        }
+
+        let mut mem = MemoryAdapter::new(&mut self.bus);
+        self.cpu.step(&mut mem);
+        let fault = mem.exception.take();
+        if fault.is_none() && !self.cpu.semihost {
+            return Ok(());
+        }
+        self.finish_step(pc, fault)
+    }
+
+    /// Check mode: when the interpreter leaves a loop, compare with the
+    /// native run.
+    #[inline(never)]
+    fn hle_check_exit(&mut self, pc: u32) {
+        let Some((lp, _)) = self.hle_pending.as_ref() else { return };
+        if pc != lp.exit() {
+            return;
+        }
+        let (lp, out) = self.hle_pending.take().unwrap();
+        match self.hle_matches(&out) {
+            Ok(()) => self.hle_checked.0 += 1,
+            Err(e) => {
+                self.hle_checked.1 += 1;
+                warn!(target: "EAPP", "{:?} pixel loop differs from the interpreter: {}", lp, e);
+            }
+        }
+        let (ok, bad) = self.hle_checked;
+        if (ok + bad) % 5000 == 0 {
+            info!(target: "EAPP", "native pixel loops checked: {} match, {} differ", ok, bad);
+        }
+    }
+
+    /// After an instruction that ran a semihosting SWI or faulted.
+    #[inline(never)]
+    fn finish_step(
+        &mut self,
+        pc: u32,
+        fault: Option<(crate::memory::MemAccess, MemException)>,
+    ) -> FatalMemResult<()> {
+        if self.cpu.semihost {
+            self.cpu.semihost = false;
+            self.handle_guest_svc(pc);
+        }
+        if let Some((access, e)) = fault {
+            self.report_fault(access, e)?;
+        }
+        Ok(())
+    }
+
+    /// Run up to `budget` plain guest instructions: no hooks, no watchpoints,
+    /// no trampolines, no hang check due. Returns the steps run; 0 leaves the
+    /// next instruction to `step`.
+    #[inline(never)]
+    fn run_plain(&mut self, budget: u64) -> FatalMemResult<u64> {
+        if self.halted
+            || self.step_hooks_live()
+            || self.bus.watch.is_some()
+            || self.frame_counter != self.hang_watch.0
+        {
+            return Ok(0);
+        }
+        let hang_step = self.hang_watch.1.saturating_add(self.hang_limit);
+        let to_hang = hang_step.saturating_sub(self.step_counter + 1);
+        let to_poll = 10_000 - self.step_counter % 10_000 - 1;
+        let limit = budget.min(to_hang).min(to_poll);
+        if self.has_hle_loops {
+            return self.run_plain_hle(limit);
+        }
+        let mut n = 0u64;
+        while n < limit {
+            let pc = self.cpu.pc();
+            if pc == BOOTSTRAP_RETURN_PC
+                || pc == GUEST_CALLBACK_RETURN_PC
+                || pc == 0
+                || pc.wrapping_sub(TRAMPOLINE_BASE) < self.trampoline_span
+            {
+                break;
+            }
+            self.record_pc(pc);
+            n += 1;
+            let mut mem = MemoryAdapter::new(&mut self.bus);
+            self.cpu.step(&mut mem);
+            if mem.exception.is_some() || self.cpu.semihost {
+                let fault = mem.exception.take();
+                self.step_counter += n;
+                self.finish_step(pc, fault)?;
+                return Ok(n);
+            }
+        }
+        self.step_counter += n;
+        Ok(n)
+    }
+
+    /// `run_plain` variant used only when the loaded binary matched at least one
+    /// native pixel loop (`has_hle_loops == true`). Kept separate so every other
+    /// title pays zero HLE checks per instruction.
+    #[inline(never)]
+    fn run_plain_hle(&mut self, limit: u64) -> FatalMemResult<u64> {
+        let mut n = 0u64;
+        while n < limit {
+            let pc = self.cpu.pc();
+            if pc == BOOTSTRAP_RETURN_PC
+                || pc == GUEST_CALLBACK_RETURN_PC
+                || pc == 0
+                || pc.wrapping_sub(TRAMPOLINE_BASE) < self.trampoline_span
+            {
+                break;
+            }
+            if let Some(lp) = hle_blit::Loop::at(pc) {
+                if self.hle_ok[lp.index()] {
+                    if !self.hle_check {
+                        if let Some((steps, _)) = self.hle_loop(lp, false) {
+                            self.record_pc(pc);
+                            n += steps;
+                            continue;
+                        }
+                    } else if self.hle_pending.is_none() {
+                        self.hle_pending = self.hle_loop(lp, true).map(|(_, out)| (lp, out));
+                    }
+                }
+            }
+            if self.hle_check {
+                self.hle_check_exit(pc);
+            }
+            self.record_pc(pc);
+            n += 1;
+            let mut mem = MemoryAdapter::new(&mut self.bus);
+            self.cpu.step(&mut mem);
+            if mem.exception.is_some() || self.cpu.semihost {
+                let fault = mem.exception.take();
+                self.step_counter += n;
+                self.finish_step(pc, fault)?;
+                return Ok(n);
+            }
+        }
+        self.step_counter += n;
+        Ok(n)
+    }
+
+    /// The per-PC title shims and diagnostics, kept out of `step` so the
+    /// per-instruction path stays small.
+    #[inline(never)]
+    fn run_step_hooks(&mut self, pc: u32) {
         // Tetris parsed-resource RE shim for AsyncFileIO:0 wav streaming.
         // Initiator-B (`0x1801fcc8`) calls AsyncFileIO:0, then immediately
         // writes `[request+4]=1` at `0x1801fd4c` to mark the request in-flight.
@@ -2689,17 +2878,16 @@ impl Eapp {
         self.maybe_trace_guest_pc(pc);
 
         self.maybe_patch_guest_state(pc);
-        }
+    }
 
-        let mut mem = MemoryAdapter::new(&mut self.bus);
-        self.cpu.step(&mut mem);
-        let fault = mem.exception.take();
-        if self.cpu.semihost {
-            self.cpu.semihost = false;
-            self.handle_guest_svc(pc);
-        }
-        if let Some((access, e)) = fault {
-            let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+    #[cold]
+    #[inline(never)]
+    fn report_fault(
+        &mut self,
+        access: crate::memory::MemAccess,
+        e: MemException,
+    ) -> FatalMemResult<()> {
+            let pc = self.cpu.pc();
             warn!(target: "EAPP", "recent pc trace: {}", self.format_recent_pcs());
             let mode = self.cpu.mode();
             warn!(
@@ -2815,17 +3003,12 @@ impl Eapp {
                     in_device: format!("eapp, {}", self.bus.probe(access.offset)),
                 },
             )?;
-        }
         Ok(())
     }
 
     fn handle_import(&mut self, import_idx: usize) -> FatalMemResult<()> {
         let import = self.imports[import_idx].clone();
-        // File activity, so a game that has asked to quit is let finish saving.
-        if import.module.contains("File") || &*import.module == "Filesytem" {
-            self.last_io_frame = self.frame_counter;
-        }
-        let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+        let pc = self.cpu.pc();
         self.record_pc(pc);
         let lr = self.cpu.reg_get(self.cpu.mode(), reg::LR);
         let args = [
@@ -8955,20 +9138,26 @@ impl Eapp {
                 }
                 Some(0)
             }
-            43 => {
+            // Audio:43 plays queued entry r0. Audio:44 does the same from r2
+            // milliseconds in (r1 = 1 to start, -1 to resume): Mystery Mansion
+            // Pinball's 5G build plays its Gameloft jingle with it and then
+            // waits for Audio:60's position to reach the jingle's length.
+            43 | 44 => {
                 let idx = args[0] as usize;
+                let start_ms = if ordinal == 44 { (args[2] as i32).max(0) as u64 } else { 0 };
                 if idx < self.now_playing.len() {
                     let path = self.now_playing_path(idx);
-                    info!(target: "EAPP_AUDIO", "audio play {} = {:?}", idx, path);
+                    info!(target: "EAPP_AUDIO", "audio play {} from {} ms = {:?}", idx, start_ms, path);
                     self.now_playing_index = Some(idx);
                     self.player_state = 1;
-                    self.player_started_frame = self.frame_counter;
+                    self.player_started_frame = self.frame_counter.saturating_sub(start_ms * 30 / 1000);
                     self.player_paused_at = None;
                     // The song ends when its audio does; a repeat mode keeps
                     // the entry looping forever. Frames run at 30 per second.
                     self.player_end_frame = if self.player_repeat == 0 {
+                        let started = self.player_started_frame;
                         self.now_playing_duration_ms(idx)
-                            .map(|ms| self.frame_counter + ms as u64 * 30 / 1000)
+                            .map(|ms| started + ms as u64 * 30 / 1000)
                     } else {
                         None
                     };
@@ -8995,6 +9184,7 @@ impl Eapp {
                     (1, Some(at)) => {
                         let gap = self.frame_counter.saturating_sub(at);
                         self.player_end_frame = self.player_end_frame.map(|e| e + gap);
+                        self.player_started_frame += gap;
                     }
                     _ => {}
                 }
@@ -9010,6 +9200,18 @@ impl Eapp {
                     self.player_end_frame = None;
                 }
                 Some(self.player_state)
+            }
+            // The playing entry's position in milliseconds (0 when stopped).
+            60 => {
+                if self.player_state == 1 && self.player_end_frame.is_some_and(|e| self.frame_counter >= e) {
+                    self.player_state = 0;
+                    self.player_end_frame = None;
+                }
+                if self.player_state == 0 {
+                    return Some(0);
+                }
+                let now = self.player_paused_at.unwrap_or(self.frame_counter);
+                Some((now.saturating_sub(self.player_started_frame) * 1000 / 30) as u32)
             }
             // Repeat mode, masked to a byte; above 2 is rejected downstream.
             48 => {
@@ -9038,31 +9240,15 @@ impl Eapp {
             return ret;
         }
 
-        // Audio:52 (r0=rserver base) and Audio:51 (r0=prev_ret, r3=shared_ptr)
-        // are part of Lost's render-server init. The game divides:
-        //   result = -Audio51_ret / Audio52_ret
-        // Keep the measured non-zero returns for those two init shapes.
-        if ordinal == 52 && args[0] >= 0x1000_0000 {
-            info!(
-                target: "EAPP_GL",
-                "audio_52_rserver: r0={:#010x} ret=1",
-                args[0]
-            );
-            return 1;
-        }
-        if ordinal == 52 && self.metadata.title == "12345" {
-            // Vortex uses Audio:52 as its 0xff divisor/format default. The
-            // PR #3 runner returns 0xff for its normal call (r0=0x10001);
-            // only the LOST render-server shape above returns 1.
+        // Audio:51 is the iPod's volume and Audio:52 its maximum: RetailOS
+        // 1.3 (5.5G) returns 0xff from #52 and the volume scaled to 0..0xff
+        // from #51, and the nano's Audio #47/#48 are the same pair. Games
+        // scale their effects by the ratio: Asphalt 4's 5G build plays each
+        // effect at `#51 * 0xffff / #52` and drops it at 0
+        // (`0x18006154`), Vortex divides by #52, LOST takes `-#51 / #52`.
+        // The volume is always full here.
+        if ordinal == 51 || ordinal == 52 {
             return 0xff;
-        }
-        if ordinal == 51 && args[3] >= 0x1000_0000 {
-            info!(
-                target: "EAPP_GL",
-                "audio_51_rserver: r0={:#010x} ret=1",
-                args[0]
-            );
-            return 1;
         }
 
         match ordinal {
@@ -12476,14 +12662,12 @@ impl Eapp {
         Some(path)
     }
 
-    /// `Audio:2(source, ...)`: play the source at the pitch (`#15`, a signed
-    /// offset in 1/1024ths of its rate: Peggle raises each peg hit a semitone
-    /// with -471, -439, -406 ...) and volume (`#13`, 0x7fff full) set for it.
+    /// `Audio:2(source, ...)`: play the source at the pitch (`#15`) and volume
+    /// (`#13`, 0x7fff full) set for it.
     fn play_generic_pcm_voice(&mut self, voice: u32) {
         let Some(path) = self.pcm_source_wav(voice) else { return };
         let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
-        let pitch = field(self, 0x20).map(|v| v as i32).filter(|v| (-1000..=4096).contains(v)).unwrap_or(0);
-        let rate = (1024 + pitch) as f32 / 1024.0;
+        let rate = field(self, 0x20).map_or(1.0, pcm_pitch_rate);
         let volume = field(self, 0x1c).map(|v| v.min(0x7fff)).unwrap_or(0x7fff) as f32 / 32767.0;
         info!(target: "EAPP_AUDIO", "pcm voice {} rate x{:.3} vol {:.2} -> {}", voice, rate, volume, path.display());
         self.queue_audio_event_with(AUDIO_EVENT_VOICE, voice, Some(path), rate, volume);
@@ -12527,10 +12711,12 @@ impl Eapp {
         if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
-                "AudioEvent frame={} type={} index={} path={}",
+                "AudioEvent frame={} type={} index={} rate={} volume={} path={}",
                 self.frame_counter,
                 resource_type,
                 resource_index,
+                rate,
+                volume,
                 host_path
                     .as_deref()
                     .map(|path| path.display().to_string())
@@ -14271,6 +14457,25 @@ impl Eapp {
     }
 }
 
+/// Playback speed for a PCM source's `Audio:15` pitch.
+///
+/// The firmware takes the pitch in thousandths of the source's rate: 1000 is
+/// as recorded, and anything else is clamped to 500..=2000 (RetailOS 1.3 on
+/// the 5.5G at `0x1462d8`, the nano 3G's 1.1.3 at `0x810e68c`, both reached
+/// from the per-play voice setup that reads the descriptor's `+0x20`). Asphalt
+/// 4 plays every effect and voice at 1000 and sweeps its engines over 850 to
+/// 1300; iQuiz, Reversi and Wonder Blocks pass 1000 too.
+///
+/// Peggle, Bejeweled and most other titles pass 0 for an effect at its own
+/// speed, and Peggle climbs its peg hits a semitone at a time with small
+/// negative offsets (-471, -439, -406 ... 0, 59: steps of 2^(1/12) over a
+/// base of 1000). Those values stay offsets from 1000, as the games mean them.
+fn pcm_pitch_rate(pitch: u32) -> f32 {
+    let p = pitch as i32;
+    let milli = if (500..=2000).contains(&p) { p } else { (1000 + p).clamp(500, 2000) };
+    milli as f32 / 1000.0
+}
+
 fn texgen_verbose_enabled() -> bool {
     fliwheel_var_os("GL_TEXGEN_VERBOSE")
         .map(|v| v.to_string_lossy() == "1")
@@ -14695,6 +14900,7 @@ fn ranges_overlap(access_start: u32, access_len: u32, watch_start: u32, watch_en
 }
 
 impl Memory for EappBus {
+    #[inline]
     fn r32(&mut self, offset: u32) -> MemResult<u32> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -14750,6 +14956,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w32(&mut self, offset: u32, val: u32) -> MemResult<()> {
         self.record_watch_hit(4, offset, val);
         match offset {
@@ -14817,6 +15024,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn r8(&mut self, offset: u32) -> MemResult<u8> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -14866,6 +15074,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn r16(&mut self, offset: u32) -> MemResult<u16> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -14915,6 +15124,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w8(&mut self, offset: u32, val: u8) -> MemResult<()> {
         self.record_watch_hit(1, offset, val as u32);
         match offset {
@@ -14955,6 +15165,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w16(&mut self, offset: u32, val: u16) -> MemResult<()> {
         self.record_watch_hit(2, offset, val as u32);
         match offset {
@@ -15492,7 +15703,8 @@ mod tests {
     use super::{
         decode_paletted, is_paletted_compressed_upload_call, live_gl_default_present_vflip,
         env_bool_or_default, matrix_helper_transform, orthographic_matrix,
-        ordinal45_resource_format, parse_holdem_sfx_bank, build_pcm_wav, parse_vortex_sfx_bank, Eapp,
+        ordinal45_resource_format, parse_holdem_sfx_bank, build_pcm_wav, parse_vortex_sfx_bank,
+        pcm_pitch_rate, Eapp,
         EappInputState, GL_IDENTITY_MATRIX, GL_PALETTE8_R5_G6_B5_OES, GL_PALETTE8_RGBA8_OES,
         GL_TEXTURE_2D, GL_TEXTURE_RECTANGLE, TextureFormat,
     };
@@ -15627,6 +15839,20 @@ mod tests {
         );
         bank.pop();
         assert!(parse_holdem_sfx_bank(&bank).is_none());
+    }
+
+    #[test]
+    fn pcm_pitch_is_thousandths_of_the_rate() {
+        // Asphalt 4: every effect at 1000, engines 850..1300.
+        assert_eq!(pcm_pitch_rate(1000), 1.0);
+        assert_eq!(pcm_pitch_rate(850), 0.85);
+        assert_eq!(pcm_pitch_rate(1300), 1.3);
+        // The firmware's clamp.
+        assert_eq!(pcm_pitch_rate(5000), 2.0);
+        // Peggle: 0 as recorded, then a ladder of offsets up to a semitone above.
+        assert_eq!(pcm_pitch_rate(0), 1.0);
+        assert_eq!(pcm_pitch_rate(-471i32 as u32), 0.529);
+        assert_eq!(pcm_pitch_rate(59), 1.059);
     }
 
     #[test]
